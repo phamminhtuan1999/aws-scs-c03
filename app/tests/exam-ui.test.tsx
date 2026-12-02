@@ -195,6 +195,34 @@ describe('exam flow: answer, flag, review, end, results, per-question review', (
     expect(body()).toMatch(/unanswered 1/);
     expect(body()).toMatch(/not scored 1/);
 
+    // review only the questions that were not correct, one by one, then redo them in Study
+    await user.click(screen.getByRole('link', { name: 'Review incorrect, unanswered & not scored (2)' }));
+    expect(await screen.findByText(/Review: not correct 1 of 2/)).toBeInTheDocument();
+    expect(body()).toMatch(/Q008 · exam question 2/);
+    expect(screen.queryByRole('button', { name: /Redo these/ })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText(/Review: not correct 2 of 2/)).toBeInTheDocument();
+    expect(body()).toMatch(/Q004 · exam question 3/);
+    expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
+    // the redo is a new exam (answers hidden, graded at the end), not a Study set
+    await user.click(screen.getByRole('button', { name: 'Redo these 2 questions as a new exam' }));
+    await screen.findByRole('button', { name: 'End exam' });
+    const redoId = getActiveSessionId()!;
+    expect(redoId).not.toBe('test-exam');
+    const redo = loadSession(redoId)!;
+    expect(redo).toMatchObject({ status: 'in_progress', kind: 'custom', basis: 'source', question_ids: ['Q008', 'Q004'], include_ungradable: true, allow_pause: true });
+    expect(redo.keys.Q008).toBeNull();
+    expect(screen.queryByRole('button', { name: /Check answer/ })).toBeNull();
+    expect(screen.queryByText(/Retry: not correct/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Pause timer' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'End exam' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'End exam' }));
+    expect(await screen.findByTestId('score')).toHaveTextContent('Raw score: 0 / 1');
+    await act(async () => {
+      window.location.hash = '#/exam/results/test-exam';
+    });
+    await waitFor(() => expect(screen.getByTestId('score')).toHaveTextContent('Raw score: 1 / 2 (50.0%)'));
+
     // retry: Q008 (not scored) and Q004 (unanswered) in exam order; Q001 (correct) stays out
     await user.click(screen.getByRole('button', { name: 'Retry incorrect, unanswered & not scored (2) in Study' }));
     expect(await screen.findByText('Question 1 of 2')).toBeInTheDocument();

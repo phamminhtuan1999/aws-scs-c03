@@ -193,7 +193,7 @@ function Routes() {
     if (!b) page = <ExamStart />;
     else if (b === 'custom') page = <CustomExam />;
     else if (b === 'run' || b === 'review') page = <ExamRun />; // no active exam: ExamRun redirects
-    else if (b === 'results' && c) page = route.segments[3] ? <ResultReview id={c} n={Number(route.segments[3])} /> : <Results id={c} />;
+    else if (b === 'results' && c) page = route.segments[3] ? <ResultReview id={c} n={Number(route.segments[3])} missedOnly={route.query.get('set') === 'missed'} /> : <Results id={c} />;
     else page = <NotFound />;
   } else if (a === 'bank') page = b ? <BankQuestion qid={b.toUpperCase()} /> : <Bank />;
   else if (a === 'coverage') page = b ? <QuestionResearch qid={b.toUpperCase()} /> : <Coverage />;

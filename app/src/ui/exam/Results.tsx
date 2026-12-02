@@ -10,6 +10,8 @@ import { annotate, examOutcome } from '../feedback/outcome';
 import { useData } from '../hooks';
 import { QuestionView } from '../question/QuestionView';
 import { BASIS_LABEL } from './ExamStart';
+import { startRedoExam } from './start';
+import type { AppData } from '../../data/loader';
 import { navigate } from '../../router';
 
 export const REASON_TEXT: Record<NonNullable<ExamSession['submit_reason']>, string> = {
@@ -24,6 +26,27 @@ export function kindLabel(s: ExamSession): string {
 
 function findSession(id: string): ExamSession | null {
   return listSessions().find((s) => s.id === id) ?? null;
+}
+
+/** Questions that did not come out correct (incorrect, unanswered and not scored), in exam order. */
+function missedIds(s: ExamSession): string[] {
+  const per = s.result?.per_question ?? {};
+  return s.question_ids.filter((q) => per[q] !== 'correct');
+}
+
+/** Start a Study set of the given questions (exam order, options unchanged) and open it. */
+function redoInStudy(s: ExamSession, ids: string[]) {
+  writeSlot(studySlot, {
+    ...readSlot(studySlot),
+    current: { ids, index: 0, label: `Retry: not correct in the exam of ${fmtDate(s.started_at)}`, seed: null, order: 'original' },
+  });
+  navigate('/study/run');
+}
+
+/** Start a new exam of the given questions (answers hidden until it is submitted) and open it. */
+function redoAsExam(data: AppData, s: ExamSession, ids: string[]) {
+  startRedoExam(data, s, ids);
+  navigate('/exam/run');
 }
 
 function QLink({ s, id }: { s: ExamSession; id: string }) {
@@ -65,15 +88,7 @@ export function Results({ id }: { id: string }) {
   const unanswered = s.question_ids.filter((q) => per[q] === 'unanswered_incorrect');
   const ungradable = s.question_ids.filter((q) => per[q] === 'ungradable');
   const pct = fmtPercent(r.percent);
-  // Everything that did not come out correct, in exam order (incorrect, unanswered and not scored).
-  const retryIds = s.question_ids.filter((q) => per[q] !== 'correct');
-  const retry = () => {
-    writeSlot(studySlot, {
-      ...readSlot(studySlot),
-      current: { ids: retryIds, index: 0, label: `Retry: not correct in the exam of ${fmtDate(s.started_at)}`, seed: null, order: 'original' },
-    });
-    navigate('/study/run');
-  };
+  const retryIds = missedIds(s);
 
   return (
     <div className="page results">
@@ -113,7 +128,13 @@ export function Results({ id }: { id: string }) {
 
       {retryIds.length > 0 && (
         <div className="action-row">
-          <button type="button" className="primary" onClick={retry}>
+          <a className="button-link" href={`#/exam/results/${s.id}/1?set=missed`}>
+            Review incorrect, unanswered &amp; not scored ({retryIds.length})
+          </a>
+          <button type="button" className="primary" onClick={() => redoAsExam(data, s, retryIds)}>
+            Redo as a new exam ({retryIds.length})
+          </button>
+          <button type="button" onClick={() => redoInStudy(s, retryIds)}>
             Retry incorrect, unanswered &amp; not scored ({retryIds.length}) in Study
           </button>
         </div>
@@ -207,7 +228,7 @@ function ListSection({ title, ids, s }: { title: string; ids: string[]; s: ExamS
 }
 
 /** Per-question review: your answer vs the key snapshot, then the same explanation panel as Study. */
-export function ResultReview({ id, n }: { id: string; n: number }) {
+export function ResultReview({ id, n, missedOnly = false }: { id: string; n: number; missedOnly?: boolean }) {
   const data = useData();
   const s = findSession(id);
   if (!s || s.status !== 'submitted' || !s.result) {
@@ -218,9 +239,15 @@ export function ResultReview({ id, n }: { id: string; n: number }) {
       </div>
     );
   }
-  const total = s.question_ids.length;
+  // missedOnly: step only through the questions that were not correct; n is the position within that subset
+  const missed = missedIds(s);
+  const ids = missedOnly && missed.length > 0 ? missed : s.question_ids;
+  const subset = ids !== s.question_ids;
+  const total = ids.length;
   const idx = Math.max(1, Math.min(total, n)) - 1;
-  const qid = s.question_ids[idx];
+  const qid = ids[idx];
+  const examPos = s.question_ids.indexOf(qid) + 1;
+  const go = (k: number) => navigate(`/exam/results/${s.id}/${k}${subset ? '?set=missed' : ''}`);
   const response = (s.responses[qid] ?? null) as Response;
   const outcome = examOutcome(data, s, qid, response);
 
@@ -230,7 +257,18 @@ export function ResultReview({ id, n }: { id: string; n: number }) {
         <a href={`#/exam/results/${s.id}`}>&larr; Results</a>
       </p>
       <h1>
-        Review: question {idx + 1} of {total} <span className="muted">&middot; {qid}</span>
+        {subset ? (
+          <>
+            Review: not correct {idx + 1} of {total}{' '}
+            <span className="muted">
+              &middot; {qid} &middot; exam question {examPos}
+            </span>
+          </>
+        ) : (
+          <>
+            Review: question {idx + 1} of {total} <span className="muted">&middot; {qid}</span>
+          </>
+        )}
       </h1>
       <p className="muted">
         {TYPE_LABEL[data.byId.get(qid)!.type]}
@@ -239,12 +277,18 @@ export function ResultReview({ id, n }: { id: string; n: number }) {
       <QuestionView data={data} qid={qid} response={response} disabled hideClear annotations={annotate(data, outcome, response)} />
       <Feedback data={data} outcome={outcome} response={response} />
       <div className="action-row">
-        <button type="button" onClick={() => navigate(`/exam/results/${s.id}/${idx}`)} disabled={idx === 0}>
+        <button type="button" onClick={() => go(idx)} disabled={idx === 0}>
           Previous
         </button>
-        <button type="button" className="primary" onClick={() => navigate(`/exam/results/${s.id}/${idx + 2}`)} disabled={idx >= total - 1}>
-          Next
-        </button>
+        {subset && idx >= total - 1 ? (
+          <button type="button" className="primary" onClick={() => redoAsExam(data, s, missed)}>
+            Redo these {total} questions as a new exam
+          </button>
+        ) : (
+          <button type="button" className="primary" onClick={() => go(idx + 2)} disabled={idx >= total - 1}>
+            Next
+          </button>
+        )}
       </div>
     </div>
   );
