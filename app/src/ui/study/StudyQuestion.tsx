@@ -47,7 +47,8 @@ export function StudyQuestion({ qid, source, nav, heading }: StudyQuestionProps)
       basis: outcome.gradedBasis,
       research_version: data.research_version,
     });
-    window.setTimeout(() => feedbackRef.current?.focus(), 0);
+    // move focus for keyboard/screen-reader users without jumping the page to the result
+    window.setTimeout(() => feedbackRef.current?.focus({ preventScroll: true }), 0);
   };
   const retry = () => {
     setChecked(null);
